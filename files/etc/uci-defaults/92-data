@@ -1,0 +1,75 @@
+#!/bin/sh
+# Only touch the disk actually backing the running read-only root.
+. /lib/functions.sh
+. /lib/upgrade/common.sh
+
+layout() {
+    partx -rgo NR,START,SECTORS,TYPE,UUID "$dev"
+}
+
+init_data() {
+    local boot root dev guid base linux bios table total start size part info uuid
+    local marker=/etc/.data-pending
+    local kernel_size='@KERNEL_SECTORS@' root_size='@ROOT_SECTORS@'
+    local mounts root_dev
+
+    mounts=$(uci show fstab) || return 1
+    echo "$mounts" | grep -Eq "^fstab\.data=|\.target='/data'$" && return 0
+    export_bootdevice && export_partdevice boot 0 && export_partdevice root 2 || return 1
+    root_dev=$(cat "/sys/class/block/$root/dev") || return 1
+    [ "$(awk '$5=="/rom"{print $3}' /proc/self/mountinfo)" = "$root_dev" ] || return 1
+    dev="/dev/$boot"
+    [ "$(cat "/sys/block/$boot/queue/logical_block_size")" = 512 ] || return 1
+    total=$(cat "/sys/block/$boot/size") || return 1
+    guid=$(cmdline_get_var root)
+    case "$guid" in PARTUUID=*02) guid=${guid#PARTUUID=} ;; *) return 1 ;; esac
+    base=${guid%02}
+    linux=0fc63daf-8483-4772-8e79-3d69d8477de4
+    bios=21686148-6449-6e6f-744e-656564454649
+    # OpenWrt ptgen reserves GPT slot 128 for the BIOS boot area.
+    local first="1 512 $kernel_size $linux ${base}01
+2 $((512 + kernel_size)) $root_size $linux ${base}02"
+    local last="128 34 478 $bios ${base}80"
+    table=$(layout) || return 1
+    start=$(( (512 + kernel_size + root_size + 2047) / 2048 * 2048 ))
+    size=$((total - 33 - start))
+    [ "$size" -ge 2097152 ] || return 0
+
+    if [ "$table" = "$first
+$last" ]; then
+        # Save ownership before changing the GPT. Never reuse an unrelated slot.
+        uuid=$(cat /proc/sys/kernel/random/uuid) || return 1
+        echo "$uuid" > "$marker.tmp" && mv "$marker.tmp" "$marker" && sync || return 1
+        echo "start=$start,size=$size,type=$linux,name=owrt-data,uuid=$uuid" |
+            sfdisk -q --no-reread --no-tell-kernel --wipe never --wipe-partitions never -N 3 "$dev" || return 1
+        partx -a -n 3 "$dev" || return 1
+        table=$(layout) || return 1
+    fi
+
+    [ -f "$marker" ] || return 0
+    uuid=$(cat "$marker") || return 1
+    [ "$table" = "$first
+3 $start $size $linux $uuid
+$last" ] || return 1
+    export_partdevice part 3 || return 1
+    [ "$(cat "/sys/class/block/$part/start")" = "$start" ] &&
+        [ "$(cat "/sys/class/block/$part/size")" = "$size" ] || return 1
+    # A failed or ambiguous probe is never evidence of an empty partition.
+    info=$(blkid -p -o export "/dev/$part") || return 1
+    echo "$info" | grep -Fxq "PART_ENTRY_UUID=$uuid" || return 1
+    if ! echo "$info" | grep -Eq '^(TYPE|USAGE|UUID|PTTYPE)='; then
+        [ ! -e "$marker.started" ] || return 1
+        touch "$marker.started" && sync || return 1
+        mkfs.ext4 -q -U "$uuid" -L data "/dev/$part" || return 1
+        info=$(blkid -p -o export "/dev/$part") || return 1
+    fi
+    echo "$info" | grep -Fxq 'TYPE=ext4' && echo "$info" | grep -Fxq "UUID=$uuid" || return 1
+    mkdir -p /data || return 1
+    uci set fstab.data=mount &&
+        uci set fstab.data.target=/data &&
+        uci set "fstab.data.uuid=$uuid" &&
+        uci set fstab.data.enabled=1 &&
+        uci commit fstab && sync && rm -f "$marker" "$marker.started"
+}
+
+init_data || { logger -t data "Cannot verify or initialize the data partition, stopping"; exit 1; }

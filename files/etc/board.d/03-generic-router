@@ -1,0 +1,30 @@
+#!/bin/sh
+. /lib/functions/uci-defaults.sh
+
+board_config_update
+
+# Give the x86 board definitions first choice. Carrier state is irrelevant.
+if ! json_is_a network object; then
+    ports=$(
+        for path in /sys/class/net/eth*; do
+            [ -e "$path/device" ] || continue
+            [ "$(cat "$path/type")" = 1 ] || continue
+            echo "${path##*/}"
+        done | sed -n 's/^eth\([0-9][0-9]*\)$/\1/p' | sort -n
+    )
+    lan=''
+    case "$ports" in
+        0) ucidef_set_interface_lan eth0 dhcp ;;
+        0[[:space:]]*)
+            for n in $ports; do
+                [ "$n" = 0 ] || lan="$lan eth$n"
+            done
+            ucidef_set_interface lan device "${lan# }" ipaddr 192.168.72.1
+            ucidef_set_interface_wan eth0
+            ;;
+    esac
+fi
+
+ucidef_set_timezone CST-8
+ucidef_set_ntpserver ntp.aliyun.com ntp.tencent.com ntp.tuna.tsinghua.edu.cn time.ustc.edu.cn
+board_config_flush

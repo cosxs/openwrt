@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Check the remote SHA advertised during this push, including rewinds and deletions."""
+import os
+import sys
+
+updates = [line.split()[2:] for line in sys.stdin]
+if updates != [[os.environ["GITHUB_REF"], os.environ["TESTED_SHA"]]]:
+    sys.exit("远程分支已变化，取消版本提交")

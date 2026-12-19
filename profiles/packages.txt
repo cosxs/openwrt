@@ -1,0 +1,21 @@
+# LuCI, HTTP only
+luci
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+# The translation depends on luci-app-ttyd, which installs ttyd.
+luci-i18n-ttyd-zh-cn
+
+# LuCI includes its own WireGuard RPC methods and installs wireguard-tools.
+luci-proto-wireguard
+qrencode
+
+# Diagnostics and TCP
+iperf3
+mtr-json
+kmod-tcp-bbr
+
+# Boot disk and persistent data
+block-mount
+blkid
+sfdisk

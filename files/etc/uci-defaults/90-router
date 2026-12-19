@@ -1,0 +1,14 @@
+#!/bin/sh
+# Never replace a saved password or a locked account.
+if grep -q '^root::' /etc/shadow; then
+    hash='$6$gJIW8bAxM9sD2mW6$wgjjaOCmOBEJZ5/d29b7TFzmcFL8hTOviYngH2vWUiGSnzFEQfc4SJzxw.sbvpAyEzuGN1c2q4aSCchEfZ7tj1'
+    sed -i "s|^root::|root:$hash:|" /etc/shadow || exit 1
+fi
+
+# LuCI also displays a zone name. config_generate sets only the POSIX TZ.
+if [ "$(uci -q get 'system.@system[0].timezone')" = CST-8 ] &&
+   [ "$(uci -q get 'system.@system[0].zonename')" = UTC ]; then
+    uci set 'system.@system[0].zonename=Asia/Shanghai' || exit 1
+fi
+
+exit 0

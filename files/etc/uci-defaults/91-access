@@ -1,0 +1,48 @@
+#!/bin/sh
+# A missing interface in a restored configuration may have been deleted intentionally.
+if [ -f /sysupgrade.tgz ] || [ -f /tmp/sysupgrade.tar ]; then
+    exit 0
+fi
+
+# A peerless interface, with a different private key for each installation.
+if ! uci -q get network.wireguard >/dev/null; then
+    umask 077
+    key=$(wg genkey) && [ -n "$key" ] || exit 1
+    uci batch <<END || exit 1
+set network.wireguard=interface
+set network.wireguard.proto='wireguard'
+set network.wireguard.private_key='$key'
+set network.wireguard.listen_port='51820'
+add_list network.wireguard.addresses='10.66.66.1/24'
+END
+fi
+
+# Only extend stock firewall settings. Use upstream defaults for everything else.
+cmp -s /etc/config/firewall /rom/etc/config/firewall || exit 0
+lan=$(uci show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='lan'$/\1/p")
+[ -n "$lan" ] || exit 1
+uci -q delete 'firewall.@defaults[0].syn_flood'
+uci batch <<END
+set firewall.@defaults[0].synflood_protect='0'
+set firewall.@defaults[0].flow_offloading='1'
+add_list firewall.$lan.network='wireguard'
+set firewall.wg_access=rule
+set firewall.wg_access.name='WireGuard'
+set firewall.wg_access.src='wan'
+set firewall.wg_access.family='ipv4'
+set firewall.wg_access.proto='udp'
+set firewall.wg_access.dest_port='51820'
+set firewall.wg_access.target='ACCEPT'
+set firewall.wan_admin_subnet=ipset
+set firewall.wan_admin_subnet.name='wan_admin_subnet'
+add_list firewall.wan_admin_subnet.match='src_net'
+set firewall.wan_admin_subnet.loadfile='/var/run/wan-admin-subnet'
+set firewall.wan_admin=rule
+set firewall.wan_admin.name='SSH-LuCI-from-private-WAN'
+set firewall.wan_admin.family='ipv4'
+set firewall.wan_admin.src='wan'
+set firewall.wan_admin.proto='tcp'
+set firewall.wan_admin.dest_port='22 80'
+set firewall.wan_admin.ipset='wan_admin_subnet'
+set firewall.wan_admin.target='ACCEPT'
+END

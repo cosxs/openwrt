@@ -1,0 +1,25 @@
+#!/bin/sh
+# Write the subnet before OpenWrt's 20-firewall reloads the rules.
+wan_admin_range() {
+    local cidr prefix
+    . /lib/functions/network.sh
+    network_get_subnet cidr wan || return 0
+    prefix=${cidr#*/}
+    case "$prefix" in 2[4-9]|30) ;; *) return 0 ;; esac
+    case "$cidr" in
+        10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*)
+            /bin/ipcalc.sh "$cidr" | sed -n "s/^NETWORK=\([0-9.]*\)$/\1\/$prefix/p"
+            ;;
+    esac
+}
+
+file=/var/run/wan-admin-subnet
+case "$INTERFACE:$ACTION" in
+    wan:ifup|wan:ifupdate)
+        printf '%s\n' "$(wan_admin_range)" > "$file"
+        ;;
+    wan:ifdown)
+        # 20-firewall skips ifdown. Revoke access immediately.
+        : > "$file" && fw4 -q reload-sets
+        ;;
+esac

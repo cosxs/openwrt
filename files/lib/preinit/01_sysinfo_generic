@@ -1,0 +1,22 @@
+#!/bin/sh
+# The x86 hook already handles "Default string", but not a bare "Default".
+valid_dmi_field() {
+    case "$1" in
+        ''|empty|Default|'Default string'|'System manufacturer'|'System Product Name'|To\ [bB]e\ [fF]illed\ [bB]y\ O.E.M.) return 1 ;;
+    esac
+}
+
+fix_generic_dmi() {
+    local dir=/sys/devices/virtual/dmi/id vendor model
+    vendor=$(cat "$dir/sys_vendor" 2>/dev/null)
+    model=$(cat "$dir/product_name" 2>/dev/null)
+    [ "$vendor" = Default ] || [ "$model" = Default ] || return 0
+
+    valid_dmi_field "$vendor" || vendor=$(cat "$dir/board_vendor" 2>/dev/null)
+    valid_dmi_field "$model" || model=$(cat "$dir/board_name" 2>/dev/null)
+    valid_dmi_field "$vendor" && valid_dmi_field "$model" || return 0
+    mkdir -p /tmp/sysinfo
+    printf '%s %s\n' "$vendor" "$model" > /tmp/sysinfo/model
+    sanitize_name_x86 /tmp/sysinfo/model > /tmp/sysinfo/board_name
+}
+boot_hook_add preinit_main fix_generic_dmi
